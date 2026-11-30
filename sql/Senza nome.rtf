@@ -1,0 +1,186 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2639
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fnil\fcharset0 HelveticaNeue;}
+{\colortbl;\red255\green255\blue255;\red24\green24\blue24;\red239\green236\blue236;}
+{\*\expandedcolortbl;;\cssrgb\c12157\c12157\c12157;\cssrgb\c94902\c94118\c94118;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\deftab720
+\pard\pardeftab720\partightenfactor0
+
+\f0\fs34 \AppleTypeServices\AppleTypeServicesF65539 \cf2 \cb3 \expnd0\expndtw0\kerning0
+\outl0\strokewidth0 \strokec2 CREATE OR REPLACE TABLE `inside-airbnb-madrid.eu_analytics.mart_eu_wages_debt` AS\
+\
+WITH\
+-- 1. Dizionario Paesi UE27 + Benchmark (gestisce sia codici ISO che nomi inglesi)\
+country_dim AS (\
+SELECT 'EU27_2020' AS country_code, 'European Union - 27 countries (from 2020)' AS en_name, 'Unione Europea (27)' AS country_name, TRUE AS is_eu_benchmark UNION ALL\
+SELECT 'EU27', 'European Union', 'Unione Europea (27)', TRUE UNION ALL\
+SELECT 'BE', 'Belgium', 'Belgio', FALSE UNION ALL\
+SELECT 'BG', 'Bulgaria', 'Bulgaria', FALSE UNION ALL\
+SELECT 'CZ', 'Czechia', 'Repubblica Ceca', FALSE UNION ALL\
+SELECT 'DK', 'Denmark', 'Danimarca', FALSE UNION ALL\
+SELECT 'DE', 'Germany', 'Germania', FALSE UNION ALL\
+SELECT 'EE', 'Estonia', 'Estonia', FALSE UNION ALL\
+SELECT 'IE', 'Ireland', 'Irlanda', FALSE UNION ALL\
+SELECT 'EL', 'Greece', 'Grecia', FALSE UNION ALL\
+SELECT 'ES', 'Spain', 'Spagna', FALSE UNION ALL\
+SELECT 'FR', 'France', 'Francia', FALSE UNION ALL\
+SELECT 'HR', 'Croatia', 'Croazia', FALSE UNION ALL\
+SELECT 'IT', 'Italy', 'Italia', FALSE UNION ALL\
+SELECT 'CY', 'Cyprus', 'Cipro', FALSE UNION ALL\
+SELECT 'LV', 'Latvia', 'Lettonia', FALSE UNION ALL\
+SELECT 'LT', 'Lithuania', 'Lituania', FALSE UNION ALL\
+SELECT 'LU', 'Luxembourg', 'Lussemburgo', FALSE UNION ALL\
+SELECT 'HU', 'Hungary', 'Ungheria', FALSE UNION ALL\
+SELECT 'MT', 'Malta', 'Malta', FALSE UNION ALL\
+SELECT 'NL', 'Netherlands', 'Paesi Bassi', FALSE UNION ALL\
+SELECT 'AT', 'Austria', 'Austria', FALSE UNION ALL\
+SELECT 'PL', 'Poland', 'Polonia', FALSE UNION ALL\
+SELECT 'PT', 'Portugal', 'Portogallo', FALSE UNION ALL\
+SELECT 'RO', 'Romania', 'Romania', FALSE UNION ALL\
+SELECT 'SI', 'Slovenia', 'Slovenia', FALSE UNION ALL\
+SELECT 'SK', 'Slovakia', 'Slovacchia', FALSE UNION ALL\
+SELECT 'FI', 'Finland', 'Finlandia', FALSE UNION ALL\
+SELECT 'SE', 'Sweden', 'Svezia', FALSE\
+),\
+\
+-- 2. Salario Medio Annuo (stg_avg_salary)\
+clean_avg_salary AS (\
+SELECT\
+CASE WHEN d.country_code = 'EU27' THEN 'EU27_2020' ELSE d.country_code END AS country_code,\
+SAFE_CAST(REGEXP_EXTRACT(CAST(s.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) AS year,\
+AVG(SAFE_CAST(REGEXP_REPLACE(CAST(s.OBS_VALUE AS STRING), r'[^0-9.-]', '') AS FLOAT64)) AS avg_annual_salary_eur\
+FROM `inside-airbnb-madrid.eu_analytics.stg_avg_salary` s\
+INNER JOIN country_dim d\
+ON UPPER(TRIM(SPLIT(CAST(s.geo AS STRING), ':')[OFFSET(0)])) IN (UPPER(d.country_code), UPPER(d.en_name))\
+WHERE SAFE_CAST(REGEXP_EXTRACT(CAST(s.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) >= 2015\
+GROUP BY country_code, year\
+),\
+\
+-- 3. Salario Minimo Mensile (stg_min_wage)\
+clean_min_wage AS (\
+SELECT\
+CASE WHEN d.country_code = 'EU27' THEN 'EU27_2020' ELSE d.country_code END AS country_code,\
+SAFE_CAST(REGEXP_EXTRACT(CAST(m.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) AS year,\
+AVG(SAFE_CAST(REGEXP_REPLACE(CAST(m.OBS_VALUE AS STRING), r'[^0-9.-]', '') AS FLOAT64)) AS min_monthly_wage_eur\
+FROM `inside-airbnb-madrid.eu_analytics.stg_min_wage` m\
+INNER JOIN country_dim d\
+ON UPPER(TRIM(SPLIT(CAST(m.geo AS STRING), ':')[OFFSET(0)])) IN (UPPER(d.country_code), UPPER(d.en_name))\
+WHERE SAFE_CAST(REGEXP_EXTRACT(CAST(m.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) >= 2015\
+GROUP BY country_code, year\
+),\
+\
+-- 4. Quota Lavoratori a Basso Salario % (eu_staging)\
+clean_low_wage_share AS (\
+SELECT\
+CASE WHEN d.country_code = 'EU27' THEN 'EU27_2020' ELSE d.country_code END AS country_code,\
+SAFE_CAST(REGEXP_EXTRACT(CAST(l.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) AS year,\
+AVG(SAFE_CAST(REGEXP_REPLACE(CAST(l.OBS_VALUE AS STRING), r'[^0-9.-]', '') AS FLOAT64)) AS low_wage_earners_pct\
+FROM `inside-airbnb-madrid.eu_analytics.eu_staging` l\
+INNER JOIN country_dim d\
+ON UPPER(TRIM(SPLIT(CAST(l.geo AS STRING), ':')[OFFSET(0)])) IN (UPPER(d.country_code), UPPER(d.en_name))\
+WHERE SAFE_CAST(REGEXP_EXTRACT(CAST(l.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) >= 2015\
+GROUP BY country_code, year\
+),\
+\
+-- 5. Indebitamento Famiglie % su Reddito (stg_household_debt)\
+clean_household_debt AS (\
+SELECT\
+CASE WHEN d.country_code = 'EU27' THEN 'EU27_2020' ELSE d.country_code END AS country_code,\
+SAFE_CAST(REGEXP_EXTRACT(CAST(h.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) AS year,\
+AVG(SAFE_CAST(REGEXP_REPLACE(CAST(h.OBS_VALUE AS STRING), r'[^0-9.-]', '') AS FLOAT64)) AS household_debt_to_income_pct\
+FROM `inside-airbnb-madrid.eu_analytics.stg_household_debt` h\
+INNER JOIN country_dim d\
+ON UPPER(TRIM(SPLIT(CAST(h.geo AS STRING), ':')[OFFSET(0)])) IN (UPPER(d.country_code), UPPER(d.en_name))\
+WHERE SAFE_CAST(REGEXP_EXTRACT(CAST(h.TIME_PERIOD AS STRING), r'(20\\d\{2\})') AS INT64) >= 2015\
+GROUP BY country_code, year\
+),\
+\
+-- 6. Griglia completa Paese x Anno\
+all_country_years AS (\
+SELECT DISTINCT country_code, year FROM clean_avg_salary\
+UNION DISTINCT\
+SELECT DISTINCT country_code, year FROM clean_min_wage\
+UNION DISTINCT\
+SELECT DISTINCT country_code, year FROM clean_low_wage_share\
+UNION DISTINCT\
+SELECT DISTINCT country_code, year FROM clean_household_debt\
+),\
+\
+-- 7. Join delle metriche\
+joined_metrics AS (\
+SELECT\
+cy.country_code,\
+d.country_name,\
+d.is_eu_benchmark,\
+cy.year,\
+ROUND(s.avg_annual_salary_eur, 2) AS avg_annual_salary_eur,\
+ROUND(m.min_monthly_wage_eur, 2) AS min_monthly_wage_eur,\
+ROUND(m.min_monthly_wage_eur * 12, 2) AS min_annual_wage_eur_12m,\
+ROUND(l.low_wage_earners_pct, 2) AS low_wage_earners_pct,\
+ROUND(h.household_debt_to_income_pct, 2) AS household_debt_to_income_pct\
+FROM all_country_years cy\
+INNER JOIN (SELECT DISTINCT country_code, country_name, is_eu_benchmark FROM country_dim WHERE country_code != 'EU27') d\
+ON cy.country_code = d.country_code\
+LEFT JOIN clean_avg_salary s\
+ON cy.country_code = s.country_code AND cy.year = s.year\
+LEFT JOIN clean_min_wage m\
+ON cy.country_code = m.country_code AND cy.year = m.year\
+LEFT JOIN clean_low_wage_share l\
+ON cy.country_code = l.country_code AND cy.year = l.year\
+LEFT JOIN clean_household_debt h\
+ON cy.country_code = h.country_code AND cy.year = h.year\
+),\
+\
+-- 8. Benchmark EU27 per anno\
+with_eu_benchmarks AS (\
+SELECT\
+jm.country_code,\
+jm.country_name,\
+jm.is_eu_benchmark,\
+jm.year,\
+jm.avg_annual_salary_eur,\
+jm.min_monthly_wage_eur,\
+jm.min_annual_wage_eur_12m,\
+jm.low_wage_earners_pct,\
+jm.household_debt_to_income_pct,\
+MAX(CASE WHEN jm.country_code = 'EU27_2020' THEN jm.avg_annual_salary_eur END)\
+OVER (PARTITION BY jm.year) AS eu27_avg_annual_salary_eur,\
+MAX(CASE WHEN jm.country_code = 'EU27_2020' THEN jm.min_monthly_wage_eur END)\
+OVER (PARTITION BY jm.year) AS eu27_min_monthly_wage_eur,\
+MAX(CASE WHEN jm.country_code = 'EU27_2020' THEN jm.low_wage_earners_pct END)\
+OVER (PARTITION BY jm.year) AS eu27_low_wage_earners_pct,\
+MAX(CASE WHEN jm.country_code = 'EU27_2020' THEN jm.household_debt_to_income_pct END)\
+OVER (PARTITION BY jm.year) AS eu27_debt_to_income_pct\
+FROM joined_metrics jm\
+)\
+\
+-- 9. Tabella finale\
+SELECT\
+w.country_code,\
+w.country_name,\
+w.is_eu_benchmark,\
+w.year,\
+w.avg_annual_salary_eur,\
+w.eu27_avg_annual_salary_eur,\
+w.min_monthly_wage_eur,\
+w.min_annual_wage_eur_12m,\
+w.low_wage_earners_pct,\
+w.eu27_low_wage_earners_pct,\
+w.household_debt_to_income_pct,\
+w.eu27_debt_to_income_pct,\
+ROUND(SAFE_DIVIDE(w.avg_annual_salary_eur - w.eu27_avg_annual_salary_eur, w.eu27_avg_annual_salary_eur) * 100, 2) AS avg_salary_gap_vs_eu27_pct,\
+ROUND(SAFE_DIVIDE(w.min_monthly_wage_eur - w.eu27_min_monthly_wage_eur, w.eu27_min_monthly_wage_eur) * 100, 2) AS min_wage_gap_vs_eu27_pct,\
+ROUND(w.household_debt_to_income_pct - w.eu27_debt_to_income_pct, 2) AS debt_diff_vs_eu27_pp,\
+ROUND(SAFE_DIVIDE(w.min_annual_wage_eur_12m, w.avg_annual_salary_eur) * 100, 2) AS min_to_avg_salary_ratio_pct,\
+RANK() OVER (PARTITION BY w.year ORDER BY w.avg_annual_salary_eur DESC NULLS LAST) AS salary_rank_in_year,\
+RANK() OVER (PARTITION BY w.year ORDER BY w.household_debt_to_income_pct DESC NULLS LAST) AS debt_rank_in_year,\
+ROUND(\
+SAFE_DIVIDE(\
+w.avg_annual_salary_eur - LAG(w.avg_annual_salary_eur) OVER (PARTITION BY w.country_code ORDER BY w.year),\
+LAG(w.avg_annual_salary_eur) OVER (PARTITION BY w.country_code ORDER BY w.year)\
+) * 100,\
+2\
+) AS yoy_avg_salary_growth_pct\
+FROM with_eu_benchmarks w\
+ORDER BY w.year DESC, salary_rank_in_year ASC;\
+}
